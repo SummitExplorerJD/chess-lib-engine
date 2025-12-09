@@ -849,7 +849,7 @@ export const FORMAT_EXTENSIONS: Record<ExportFormat, string> = {
   pgn: '.pgn',
   fen: '.fen',
   qpgn: '.qpgn',
-  json: '.json'
+  json: '.chess.json'
 };
 
 /**

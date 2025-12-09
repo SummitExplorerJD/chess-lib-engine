@@ -2,12 +2,14 @@ import { component$, useSignal, useStore, $, useVisibleTask$, noSerialize, type 
 
 // Importamos directamente de los archivos fuente
 import { Color, PieceType, CLASSICAL_CONFIG, BEGINNER_CONFIG, ADVANCED_CONFIG, EXPERT_CONFIG } from 'chess-engine';
-import type { Position, GameConfig } from 'chess-engine';
+import type { Position, GameConfig, GameMetadata } from 'chess-engine';
 import type { GeneratedMove } from 'chess-engine';
 import { QuantumChessEngine, GameStatus } from 'chess-engine';
 import { ChessAI, AIDifficulty, createAIWithDifficulty } from 'chess-engine';
 import { ChessClock, BULLET_1_0, BULLET_2_1, BLITZ_3_0, BLITZ_5_0, BLITZ_5_3, RAPID_10_0, RAPID_15_10, CLASSICAL_30_0 } from 'chess-engine';
 import type { TimeControlConfig } from 'chess-engine';
+import { TacticalAnalyzer, PositionalEvaluator, HeatmapGenerator, Chess960, importGameFromFEN, importGameFromJSON, PGNSerializer, LichessPuzzleAPI, PuzzleManager, PuzzleDifficulty, DIFFICULTY_RANGES } from 'chess-engine';
+import type { TacticalAnalysis, PositionalEvaluation, HeatmapData, Puzzle } from 'chess-engine';
 
 // ============================================
 // TIPOS Y CONSTANTES
@@ -22,9 +24,18 @@ const PIECE_SYMBOLS: Record<PieceType, { white: string; black: string }> = {
   [PieceType.PAWN]: { white: '♙', black: '♟' },
 };
 
-type GameModeType = 'classical' | 'quantum-basic' | 'quantum-advanced' | 'quantum-expert';
+type GameModeType = 'classical' | 'quantum-basic' | 'quantum-advanced' | 'quantum-expert' | 'chess960' | 'chess960-quantum-basic' | 'chess960-quantum-advanced' | 'chess960-quantum-expert';
 type OpponentType = 'human' | 'ai';
 type TimeControlOption = 'unlimited' | 'bullet-1' | 'bullet-2' | 'blitz-3' | 'blitz-5' | 'blitz-5-3' | 'rapid-10' | 'rapid-15' | 'classical-30';
+type AnalysisTab = 'none' | 'tactical' | 'positional' | 'heatmap';
+
+// Función helper pura para verificar modos Chess960 (fuera del componente para serialización Qwik)
+const isChess960Mode = (mode: GameModeType): boolean => {
+  return mode === 'chess960' || 
+         mode === 'chess960-quantum-basic' || 
+         mode === 'chess960-quantum-advanced' || 
+         mode === 'chess960-quantum-expert';
+};
 
 interface GameSettings {
   gameMode: GameModeType;
@@ -32,6 +43,8 @@ interface GameSettings {
   aiDifficulty: AIDifficulty;
   timeControl: TimeControlOption;
   playerColor: Color;
+  randomColor: boolean;
+  chess960Position?: number;
 }
 
 interface BoardPiece {
@@ -45,6 +58,9 @@ interface GameRefs {
   engine: NoSerialize<QuantumChessEngine> | null;
   ai: NoSerialize<ChessAI> | null;
   clock: NoSerialize<ChessClock> | null;
+  tacticalAnalyzer: NoSerialize<TacticalAnalyzer> | null;
+  positionalEvaluator: NoSerialize<PositionalEvaluator> | null;
+  heatmapGenerator: NoSerialize<HeatmapGenerator> | null;
 }
 
 // ============================================
@@ -67,6 +83,10 @@ function getGameConfig(mode: GameModeType): GameConfig {
     case 'quantum-basic': return BEGINNER_CONFIG;
     case 'quantum-advanced': return ADVANCED_CONFIG;
     case 'quantum-expert': return EXPERT_CONFIG;
+    case 'chess960': return CLASSICAL_CONFIG; // Chess960 usa config clásica
+    case 'chess960-quantum-basic': return BEGINNER_CONFIG; // Chess960 + Cuántico básico
+    case 'chess960-quantum-advanced': return ADVANCED_CONFIG; // Chess960 + Cuántico avanzado
+    case 'chess960-quantum-expert': return EXPERT_CONFIG; // Chess960 + Cuántico experto
     default: return CLASSICAL_CONFIG;
   }
 }
@@ -102,6 +122,9 @@ export const ChessBoard = component$(() => {
     engine: null,
     ai: null,
     clock: null,
+    tacticalAnalyzer: null,
+    positionalEvaluator: null,
+    heatmapGenerator: null,
   });
   
   // Configuración
@@ -111,6 +134,8 @@ export const ChessBoard = component$(() => {
     aiDifficulty: AIDifficulty.MEDIUM,
     timeControl: 'unlimited',
     playerColor: Color.WHITE,
+    randomColor: false,
+    chess960Position: undefined,
   });
 
   // Estado del juego
@@ -128,6 +153,23 @@ export const ChessBoard = component$(() => {
     winner: null as string | null,
     whiteTime: 0,
     blackTime: 0,
+    activeAnalysisTab: 'none' as AnalysisTab,
+    tacticalAnalysis: null as TacticalAnalysis | null,
+    positionalEval: null as PositionalEvaluation | null,
+    heatmapData: null as HeatmapData | null,
+    showTacticalPanel: false,
+    showPositionalPanel: false,
+    showImportModal: false,
+    showExportModal: false,
+    showPuzzleModal: false,
+    importText: '',
+    exportFormat: 'pgn' as 'fen' | 'pgn' | 'json',
+    exportedContent: '',
+    // Puzzle state
+    currentPuzzle: null as Puzzle | null,
+    puzzleLoading: false,
+    puzzleSolution: [] as string[],
+    puzzleMoveIndex: 0,
   });
 
   // Estado del tablero (8x8)
@@ -146,10 +188,26 @@ export const ChessBoard = component$(() => {
 
   // Iniciar partida
   const startGame = $(() => {
+    // Si es color aleatorio, asignar ahora
+    if (settings.randomColor) {
+      settings.playerColor = Math.random() < 0.5 ? Color.WHITE : Color.BLACK;
+    }
+    
     // Crear motor
     const gameConfig = getGameConfig(settings.gameMode);
     const engine = new QuantumChessEngine(gameConfig);
     engine.newGame();
+    
+    // Si es Chess960 (cualquier variante), configurar posición
+    if (isChess960Mode(settings.gameMode)) {
+      const board = engine.getBoard();
+      const position = settings.chess960Position !== undefined 
+        ? Chess960.generatePosition(settings.chess960Position)
+        : Chess960.generateRandomPosition();
+      Chess960.setupBoard(board, position);
+      settings.chess960Position = position.positionNumber;
+    }
+    
     refs.engine = noSerialize(engine);
 
     // Crear IA si es necesario
@@ -171,6 +229,11 @@ export const ChessBoard = component$(() => {
       refs.clock = null;
     }
 
+    // Crear analizadores
+    refs.tacticalAnalyzer = noSerialize(new TacticalAnalyzer(engine.getBoard()));
+    refs.positionalEvaluator = noSerialize(new PositionalEvaluator(engine.getBoard()));
+    refs.heatmapGenerator = noSerialize(new HeatmapGenerator());
+
     // Resetear estado
     gameState.phase = 'playing';
     gameState.selectedSquare = null;
@@ -180,13 +243,21 @@ export const ChessBoard = component$(() => {
     gameState.quantumTargets = [];
     gameState.isAIThinking = false;
     gameState.winner = null;
+    gameState.activeAnalysisTab = 'none';
+    gameState.tacticalAnalysis = null;
+    gameState.positionalEval = null;
+    gameState.heatmapData = null;
 
     // Nombre del modo
     const modeNames: Record<GameModeType, string> = {
       'classical': 'Clásico',
       'quantum-basic': 'Cuántico Básico',
       'quantum-advanced': 'Cuántico Avanzado',
-      'quantum-expert': 'Cuántico Experto'
+      'quantum-expert': 'Cuántico Experto',
+      'chess960': `Chess960 #${settings.chess960Position}`,
+      'chess960-quantum-basic': `Chess960 #${settings.chess960Position} + Cuántico Básico`,
+      'chess960-quantum-advanced': `Chess960 #${settings.chess960Position} + Cuántico Avanzado`,
+      'chess960-quantum-expert': `Chess960 #${settings.chess960Position} + Cuántico Experto`
     };
     gameState.message = `¡Partida ${modeNames[settings.gameMode]} iniciada! Blancas mueven.`;
 
@@ -360,6 +431,16 @@ export const ChessBoard = component$(() => {
         }
         updateCounter.value++;
 
+        // Actualizar análisis si están activos
+        if (gameState.showTacticalPanel && refs.tacticalAnalyzer) {
+          refs.tacticalAnalyzer.setBoard(engine.getBoard());
+          gameState.tacticalAnalysis = refs.tacticalAnalyzer.analyze(gameState.currentTurn);
+        }
+        if (gameState.showPositionalPanel && refs.positionalEvaluator) {
+          refs.positionalEvaluator.setBoard(engine.getBoard());
+          gameState.positionalEval = refs.positionalEvaluator.evaluate(gameState.currentTurn);
+        }
+
         gameState.selectedSquare = null;
         gameState.validMoves = [];
         gameState.quantumTargets = [];
@@ -453,6 +534,16 @@ export const ChessBoard = component$(() => {
             gameState.message = `Turno de ${color}`;
           }
           updateCounter.value++;
+
+          // Actualizar análisis si están activos
+          if (gameState.showTacticalPanel && refs.tacticalAnalyzer) {
+            refs.tacticalAnalyzer.setBoard(engine.getBoard());
+            gameState.tacticalAnalysis = refs.tacticalAnalyzer.analyze(gameState.currentTurn);
+          }
+          if (gameState.showPositionalPanel && refs.positionalEvaluator) {
+            refs.positionalEvaluator.setBoard(engine.getBoard());
+            gameState.positionalEval = refs.positionalEvaluator.evaluate(gameState.currentTurn);
+          }
         }
         gameState.isAIThinking = false;
       }, 500);
@@ -553,12 +644,298 @@ export const ChessBoard = component$(() => {
 
   // Toggle modo cuántico
   const toggleQuantumMode = $(() => {
-    if (settings.gameMode === 'classical') return;
+    if (settings.gameMode === 'classical' || settings.gameMode === 'chess960') return;
     gameState.isQuantumMode = !gameState.isQuantumMode;
     gameState.quantumTargets = [];
     gameState.message = gameState.isQuantumMode 
       ? '⚛️ Modo Cuántico: Selecciona pieza y 2 destinos'
       : 'Modo normal';
+  });
+
+  // Toggle panel de análisis táctico
+  const toggleTacticalPanel = $(() => {
+    gameState.showTacticalPanel = !gameState.showTacticalPanel;
+    if (gameState.showTacticalPanel && refs.engine && refs.tacticalAnalyzer) {
+      refs.tacticalAnalyzer.setBoard(refs.engine.getBoard());
+      gameState.tacticalAnalysis = refs.tacticalAnalyzer.analyze(gameState.currentTurn);
+    }
+  });
+
+  // Toggle panel de evaluación posicional
+  const togglePositionalPanel = $(() => {
+    gameState.showPositionalPanel = !gameState.showPositionalPanel;
+    if (gameState.showPositionalPanel && refs.engine && refs.positionalEvaluator) {
+      refs.positionalEvaluator.setBoard(refs.engine.getBoard());
+      gameState.positionalEval = refs.positionalEvaluator.evaluate(gameState.currentTurn);
+    }
+  });
+
+  // Abrir modal de importar
+  const openImportModal = $(() => {
+    gameState.showImportModal = true;
+    gameState.importText = '';
+  });
+
+  // Cerrar modal de importar
+  const closeImportModal = $(() => {
+    gameState.showImportModal = false;
+    gameState.importText = '';
+  });
+
+  // Importar partida desde FEN, PGN o JSON (.chess.json)
+  const importGame = $(() => {
+    const text = gameState.importText.trim();
+    if (!text) {
+      gameState.message = '❌ No hay contenido para importar';
+      return;
+    }
+
+    try {
+      // Detectar formato
+      const isFEN = /^[rnbqkpRNBQKP1-8/]+\s+[wb]\s+[KQkq-]+/.test(text);
+      const isJSON = text.startsWith('{') && text.includes('"fen"');
+      
+      if (isJSON) {
+        // Importar JSON (.chess.json)
+        const engine = importGameFromJSON(text);
+        refs.engine = noSerialize(engine);
+        
+        // Sincronizar tablero
+        const engineBoard = engine.getBoard();
+        for (let r = 0; r < 8; r++) {
+          for (let f = 0; f < 8; f++) {
+            const p = engineBoard.getPieceAt({ file: f, rank: r });
+            if (p) {
+              board.squares[r][f] = {
+                type: p.type,
+                color: p.color,
+                isQuantum: p.positions.length > 1,
+                probability: p.getProbability({ file: f, rank: r })
+              };
+            } else {
+              board.squares[r][f] = null;
+            }
+          }
+        }
+        
+        const state = engine.getGameState();
+        gameState.currentTurn = state.currentTurn;
+        gameState.gameStatus = state.status as string;
+        gameState.phase = 'playing';
+        gameState.message = '✅ Partida JSON importada';
+        gameState.moveHistory = [];
+        updateCounter.value++;
+      } else if (isFEN) {
+        // Importar FEN
+        const engine = importGameFromFEN(text);
+        refs.engine = noSerialize(engine);
+        
+        // Sincronizar tablero
+        const engineBoard = engine.getBoard();
+        for (let r = 0; r < 8; r++) {
+          for (let f = 0; f < 8; f++) {
+            const p = engineBoard.getPieceAt({ file: f, rank: r });
+            if (p) {
+              board.squares[r][f] = {
+                type: p.type,
+                color: p.color,
+                isQuantum: p.positions.length > 1,
+                probability: p.getProbability({ file: f, rank: r })
+              };
+            } else {
+              board.squares[r][f] = null;
+            }
+          }
+        }
+        
+        const state = engine.getGameState();
+        gameState.currentTurn = state.currentTurn;
+        gameState.gameStatus = state.status as string;
+        gameState.phase = 'playing';
+        gameState.message = '✅ Posición FEN importada';
+        gameState.moveHistory = [];
+        updateCounter.value++;
+      } else {
+        // Intentar parsear como PGN
+        const pgnData = PGNSerializer.parse(text);
+        const engine = new QuantumChessEngine(CLASSICAL_CONFIG);
+        engine.newGame();
+        
+        // Reproducir movimientos
+        for (const movPGN of pgnData.moves) {
+          const movimientos = engine.getLegalMoves();
+          const mov = movimientos.find(m => 
+            m.notation === movPGN || 
+            m.notation.replace(/-/g, '') === movPGN.replace(/-/g, '')
+          );
+          if (mov) {
+            engine.makeMove(mov);
+          }
+        }
+        
+        refs.engine = noSerialize(engine);
+        
+        // Sincronizar tablero
+        const engineBoard = engine.getBoard();
+        for (let r = 0; r < 8; r++) {
+          for (let f = 0; f < 8; f++) {
+            const p = engineBoard.getPieceAt({ file: f, rank: r });
+            if (p) {
+              board.squares[r][f] = {
+                type: p.type,
+                color: p.color,
+                isQuantum: p.positions.length > 1,
+                probability: p.getProbability({ file: f, rank: r })
+              };
+            } else {
+              board.squares[r][f] = null;
+            }
+          }
+        }
+        
+        const state = engine.getGameState();
+        gameState.currentTurn = state.currentTurn;
+        gameState.gameStatus = state.status as string;
+        gameState.phase = 'playing';
+        gameState.message = `✅ PGN importado (${pgnData.moves.length} movimientos)`;
+        gameState.moveHistory = pgnData.moves;
+        updateCounter.value++;
+      }
+      
+      gameState.showImportModal = false;
+    } catch (err) {
+      gameState.message = `❌ Error al importar: ${err}`;
+    }
+  });
+
+  // Abrir modal de exportar
+  const openExportModal = $(() => {
+    if (!refs.engine) {
+      gameState.message = '❌ No hay partida para exportar';
+      return;
+    }
+    gameState.showExportModal = true;
+    gameState.exportFormat = 'pgn';
+    updateExportContent();
+  });
+
+  // Actualizar contenido exportado
+  const updateExportContent = $(() => {
+    if (!refs.engine) return;
+    
+    const metadata: GameMetadata = {
+      event: 'Quantum Chess Web',
+      site: 'Browser',
+      date: new Date().toISOString().split('T')[0],
+      white: settings.opponentType === 'ai' && settings.playerColor === Color.BLACK ? 'AI' : 'Player',
+      black: settings.opponentType === 'ai' && settings.playerColor === Color.WHITE ? 'AI' : 'Player',
+    };
+    
+    gameState.exportedContent = refs.engine.export(gameState.exportFormat, metadata);
+  });
+
+  // Cerrar modal de exportar
+  const closeExportModal = $(() => {
+    gameState.showExportModal = false;
+    gameState.exportedContent = '';
+  });
+
+  // Copiar al portapapeles
+  const copyToClipboard = $(() => {
+    navigator.clipboard.writeText(gameState.exportedContent).then(() => {
+      gameState.message = '✅ Copiado al portapapeles';
+    }).catch(() => {
+      gameState.message = '❌ Error al copiar';
+    });
+  });
+
+  // Descargar archivo
+  const downloadExport = $(() => {
+    const blob = new Blob([gameState.exportedContent], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    // Usar extensión .chess.json para JSON
+    const extension = gameState.exportFormat === 'json' ? 'chess.json' : gameState.exportFormat;
+    const timestamp = new Date().toISOString().slice(0, 10);
+    a.download = `partida_${timestamp}.${extension}`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    gameState.message = '✅ Archivo descargado';
+  });
+
+  // ============================================
+  // PUZZLES DE LICHESS
+  // ============================================
+
+  // Abrir modal de puzzles
+  const openPuzzleModal = $(() => {
+    gameState.showPuzzleModal = true;
+  });
+
+  // Cerrar modal de puzzles
+  const closePuzzleModal = $(() => {
+    gameState.showPuzzleModal = false;
+    gameState.currentPuzzle = null;
+    gameState.puzzleMoveIndex = 0;
+  });
+
+  // Cargar puzzle diario de Lichess
+  const loadDailyPuzzle = $(async () => {
+    gameState.puzzleLoading = true;
+    gameState.message = '🌐 Cargando puzzle diario de Lichess...';
+    
+    try {
+      const api = new LichessPuzzleAPI();
+      const puzzle = await api.getDailyPuzzle();
+      
+      if (puzzle) {
+        gameState.currentPuzzle = puzzle;
+        gameState.puzzleSolution = puzzle.solution;
+        gameState.puzzleMoveIndex = 0;
+        
+        // Cargar posición en el motor
+        const engine = importGameFromFEN(puzzle.fen);
+        refs.engine = noSerialize(engine);
+        
+        // Sincronizar tablero
+        const engineBoard = engine.getBoard();
+        for (let r = 0; r < 8; r++) {
+          for (let f = 0; f < 8; f++) {
+            const p = engineBoard.getPieceAt({ file: f, rank: r });
+            if (p) {
+              board.squares[r][f] = {
+                type: p.type,
+                color: p.color,
+                isQuantum: p.positions.length > 1,
+                probability: p.getProbability({ file: f, rank: r })
+              };
+            } else {
+              board.squares[r][f] = null;
+            }
+          }
+        }
+        
+        const state = engine.getGameState();
+        gameState.currentTurn = state.currentTurn;
+        gameState.gameStatus = state.status as string;
+        gameState.phase = 'playing';
+        
+        const difficulty = PuzzleManager.getPuzzleDifficulty(puzzle.rating);
+        const diffInfo = DIFFICULTY_RANGES[difficulty];
+        gameState.message = `🧩 Puzzle Lichess - Rating: ${puzzle.rating} (${diffInfo.label}) - ${puzzle.toMove === Color.WHITE ? 'Blancas' : 'Negras'} juegan`;
+        updateCounter.value++;
+        gameState.showPuzzleModal = false;
+      } else {
+        gameState.message = '❌ No se pudo cargar el puzzle. Verifica tu conexión.';
+      }
+    } catch (err) {
+      gameState.message = `❌ Error: ${err}`;
+    } finally {
+      gameState.puzzleLoading = false;
+    }
   });
 
   // Funciones de verificación (síncronas para el render)
@@ -626,6 +1003,38 @@ export const ChessBoard = component$(() => {
                 <span class="label">Cuántico Experto</span>
                 <span class="desc">Todas las mecánicas</span>
               </button>
+              <button 
+                class={`config-btn ${settings.gameMode === 'chess960' ? 'active' : ''}`}
+                onClick$={() => settings.gameMode = 'chess960'}
+              >
+                <span class="icon">🎲</span>
+                <span class="label">Chess960</span>
+                <span class="desc">Fischer Random</span>
+              </button>
+              <button 
+                class={`config-btn ${settings.gameMode === 'chess960-quantum-basic' ? 'active' : ''}`}
+                onClick$={() => settings.gameMode = 'chess960-quantum-basic'}
+              >
+                <span class="icon">🎲⚛️</span>
+                <span class="label">Chess960 + Cuántico</span>
+                <span class="desc">Fischer Random + SPLIT</span>
+              </button>
+              <button 
+                class={`config-btn ${settings.gameMode === 'chess960-quantum-advanced' ? 'active' : ''}`}
+                onClick$={() => settings.gameMode = 'chess960-quantum-advanced'}
+              >
+                <span class="icon">🎲🔮</span>
+                <span class="label">Chess960 + Avanzado</span>
+                <span class="desc">Fischer + SPLIT + ENTANGLE</span>
+              </button>
+              <button 
+                class={`config-btn ${settings.gameMode === 'chess960-quantum-expert' ? 'active' : ''}`}
+                onClick$={() => settings.gameMode = 'chess960-quantum-expert'}
+              >
+                <span class="icon">🎲🌌</span>
+                <span class="label">Chess960 + Experto</span>
+                <span class="desc">Fischer + Todas las mecánicas</span>
+              </button>
             </div>
           </div>
 
@@ -682,15 +1091,22 @@ export const ChessBoard = component$(() => {
               <h3>🎨 Tu Color</h3>
               <div class="config-options horizontal">
                 <button 
-                  class={`config-btn ${settings.playerColor === Color.WHITE ? 'active' : ''}`}
-                  onClick$={() => settings.playerColor = Color.WHITE}
+                  class={`config-btn ${!settings.randomColor && settings.playerColor === Color.WHITE ? 'active' : ''}`}
+                  onClick$={() => { settings.randomColor = false; settings.playerColor = Color.WHITE; }}
                 >
                   <span class="icon">⚪</span>
                   <span class="label">Blancas</span>
                 </button>
                 <button 
-                  class={`config-btn ${settings.playerColor === Color.BLACK ? 'active' : ''}`}
-                  onClick$={() => settings.playerColor = Color.BLACK}
+                  class={`config-btn ${settings.randomColor ? 'active' : ''}`}
+                  onClick$={() => { settings.randomColor = true; }}
+                >
+                  <span class="icon">🎲</span>
+                  <span class="label">Aleatorio</span>
+                </button>
+                <button 
+                  class={`config-btn ${!settings.randomColor && settings.playerColor === Color.BLACK ? 'active' : ''}`}
+                  onClick$={() => { settings.randomColor = false; settings.playerColor = Color.BLACK; }}
                 >
                   <span class="icon">⚫</span>
                   <span class="label">Negras</span>
@@ -726,11 +1142,75 @@ export const ChessBoard = component$(() => {
             </div>
           </div>
 
-          {/* Botón Iniciar */}
-          <button class="start-btn" onClick$={startGame}>
-            🎮 Iniciar Partida
-          </button>
+          {/* Botones de acción */}
+          <div class="config-actions">
+            <button class="start-btn" onClick$={startGame}>
+              🎮 Iniciar Partida
+            </button>
+            <button class="import-btn" onClick$={openImportModal}>
+              📥 Importar
+            </button>
+            <button class="puzzle-btn" onClick$={openPuzzleModal}>
+              🧩 Puzzle Lichess
+            </button>
+          </div>
         </div>
+
+        {/* Modal de Importar */}
+        {gameState.showImportModal && (
+          <div class="modal-overlay" onClick$={closeImportModal}>
+            <div class="modal-content" onClick$={(e) => e.stopPropagation()}>
+              <h2>📥 Importar Partida</h2>
+              <p>Pega un FEN, PGN o JSON (.chess.json) para importar:</p>
+              <textarea
+                class="import-textarea"
+                placeholder="Ejemplo FEN: rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1&#10;&#10;O pega un PGN completo o JSON (.chess.json)..."
+                value={gameState.importText}
+                onInput$={(e) => gameState.importText = (e.target as HTMLTextAreaElement).value}
+              />
+              <div class="modal-actions">
+                <button class="btn btn-secondary" onClick$={closeImportModal}>
+                  Cancelar
+                </button>
+                <button class="btn btn-primary" onClick$={importGame}>
+                  Importar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal de Puzzles de Lichess */}
+        {gameState.showPuzzleModal && (
+          <div class="modal-overlay" onClick$={closePuzzleModal}>
+            <div class="modal-content puzzle-modal" onClick$={(e) => e.stopPropagation()}>
+              <h2>🧩 Puzzles de Lichess</h2>
+              <p>Resuelve puzzles de táctica directamente desde Lichess</p>
+              
+              <div class="puzzle-options">
+                <button 
+                  class="btn btn-primary puzzle-load-btn"
+                  onClick$={loadDailyPuzzle}
+                  disabled={gameState.puzzleLoading}
+                >
+                  {gameState.puzzleLoading ? '⏳ Cargando...' : '📅 Puzzle del Día'}
+                </button>
+                
+                <div class="puzzle-info">
+                  <p>🌐 Los puzzles se cargan de la API de Lichess</p>
+                  <p>⭐ Incluyen rating y temas tácticos</p>
+                  <p>💡 Usa el tablero para resolver el puzzle</p>
+                </div>
+              </div>
+              
+              <div class="modal-actions">
+                <button class="btn btn-secondary" onClick$={closePuzzleModal}>
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -766,7 +1246,7 @@ export const ChessBoard = component$(() => {
         <button class="btn btn-secondary" onClick$={backToConfig}>
           ⚙️ Configuración
         </button>
-        {settings.gameMode !== 'classical' && gameState.phase === 'playing' && (
+        {settings.gameMode !== 'classical' && settings.gameMode !== 'chess960' && gameState.phase === 'playing' && (
           <button 
             class={`btn ${gameState.isQuantumMode ? 'btn-quantum' : 'btn-secondary'}`}
             onClick$={toggleQuantumMode}
@@ -779,6 +1259,21 @@ export const ChessBoard = component$(() => {
             ✨ Ejecutar Split
           </button>
         )}
+        <button 
+          class={`btn ${gameState.showTacticalPanel ? 'btn-active' : 'btn-secondary'}`}
+          onClick$={toggleTacticalPanel}
+        >
+          🎯 Táctico
+        </button>
+        <button 
+          class={`btn ${gameState.showPositionalPanel ? 'btn-active' : 'btn-secondary'}`}
+          onClick$={togglePositionalPanel}
+        >
+          📊 Posicional
+        </button>
+        <button class="btn btn-secondary" onClick$={openExportModal}>
+          📤 Exportar
+        </button>
         {gameState.phase === 'playing' && (
           <button class="btn btn-danger" onClick$={resign}>
             🏳️ Rendirse
@@ -882,6 +1377,102 @@ export const ChessBoard = component$(() => {
         </div>
       </div>
 
+      {/* Panel de Análisis Táctico */}
+      {gameState.showTacticalPanel && (
+        <div class="analysis-panel tactical-panel">
+          <h3>🎯 Análisis Táctico</h3>
+          {gameState.tacticalAnalysis ? (
+            <div class="tactical-content">
+              {gameState.tacticalAnalysis.tactics.length > 0 && (
+                <div class="tactic-section">
+                  <h4>⚔️ Tácticas Disponibles ({gameState.tacticalAnalysis.tactics.length})</h4>
+                  {gameState.tacticalAnalysis.tactics.slice(0, 5).map((tactic: any, i: number) => (
+                    <div key={i} class={`tactic-item ${tactic.type}`}>
+                      {tactic.description || tactic.type}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {gameState.tacticalAnalysis.threats.length > 0 && (
+                <div class="tactic-section">
+                  <h4>⚠️ Amenazas ({gameState.tacticalAnalysis.threats.length})</h4>
+                  {gameState.tacticalAnalysis.threats.slice(0, 5).map((threat: any, i: number) => (
+                    <div key={i} class="tactic-item threat">
+                      {threat.description || threat.type}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {gameState.tacticalAnalysis.hangingPieces.length > 0 && (
+                <div class="tactic-section">
+                  <h4>🎯 Piezas Colgando ({gameState.tacticalAnalysis.hangingPieces.length})</h4>
+                  {gameState.tacticalAnalysis.hangingPieces.map((hp: any, i: number) => (
+                    <div key={i} class="tactic-item hanging">
+                      Pieza vulnerable detectada
+                    </div>
+                  ))}
+                </div>
+              )}
+              {gameState.tacticalAnalysis.tactics.length === 0 &&
+               gameState.tacticalAnalysis.threats.length === 0 &&
+               gameState.tacticalAnalysis.hangingPieces.length === 0 && (
+                <p class="no-tactics">No hay tácticas detectadas</p>
+              )}
+              <div class="tactical-score">
+                Score Táctico: {gameState.tacticalAnalysis.score}
+              </div>
+            </div>
+          ) : (
+            <p class="loading">Analizando posición...</p>
+          )}
+        </div>
+      )}
+
+      {/* Panel de Evaluación Posicional */}
+      {gameState.showPositionalPanel && (
+        <div class="analysis-panel positional-panel">
+          <h3>📊 Evaluación Posicional</h3>
+          {gameState.positionalEval ? (
+            <div class="positional-content">
+              <div class="eval-total">
+                <span class="eval-label">Evaluación Total:</span>
+                <span class={`eval-value ${gameState.positionalEval.total > 0 ? 'positive' : gameState.positionalEval.total < 0 ? 'negative' : ''}`}>
+                  {gameState.positionalEval.total > 0 ? '+' : ''}{gameState.positionalEval.total.toFixed(2)}
+                </span>
+              </div>
+              <div class="eval-breakdown">
+                <div class="eval-item">
+                  <span>♟ Material:</span>
+                  <span>{gameState.positionalEval.material?.toFixed(2) ?? '0.00'}</span>
+                </div>
+                <div class="eval-item">
+                  <span>⬜ Control del Centro:</span>
+                  <span>{gameState.positionalEval.centerControl?.toFixed(2) ?? '0.00'}</span>
+                </div>
+                <div class="eval-item">
+                  <span>👑 Seguridad del Rey:</span>
+                  <span>{gameState.positionalEval.kingSafety?.toFixed(2) ?? '0.00'}</span>
+                </div>
+                <div class="eval-item">
+                  <span>🏃 Actividad de Piezas:</span>
+                  <span>{gameState.positionalEval.pieceActivity?.toFixed(2) ?? '0.00'}</span>
+                </div>
+                <div class="eval-item">
+                  <span>♙ Estructura de Peones:</span>
+                  <span>{gameState.positionalEval.pawnStructure?.toFixed(2) ?? '0.00'}</span>
+                </div>
+                <div class="eval-item">
+                  <span>📏 Espacio:</span>
+                  <span>{gameState.positionalEval.space?.toFixed(2) ?? '0.00'}</span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p class="loading">Evaluando posición...</p>
+          )}
+        </div>
+      )}
+
       {/* Status bar */}
       <div class="status-bar">
         <span class={`turn-indicator ${gameState.currentTurn === Color.WHITE ? 'white-turn' : 'black-turn'}`}>
@@ -895,6 +1486,54 @@ export const ChessBoard = component$(() => {
         </span>
         {gameState.isAIThinking && <span class="ai-thinking">🤔 Pensando...</span>}
       </div>
+
+      {/* Modal de Exportar */}
+      {gameState.showExportModal && (
+        <div class="modal-overlay" onClick$={closeExportModal}>
+          <div class="modal-content export-modal" onClick$={(e) => e.stopPropagation()}>
+            <h2>📤 Exportar Partida</h2>
+            
+            <div class="export-format-selector">
+              <button 
+                class={`format-btn ${gameState.exportFormat === 'fen' ? 'active' : ''}`}
+                onClick$={() => { gameState.exportFormat = 'fen'; updateExportContent(); }}
+              >
+                FEN
+              </button>
+              <button 
+                class={`format-btn ${gameState.exportFormat === 'pgn' ? 'active' : ''}`}
+                onClick$={() => { gameState.exportFormat = 'pgn'; updateExportContent(); }}
+              >
+                PGN
+              </button>
+              <button 
+                class={`format-btn ${gameState.exportFormat === 'json' ? 'active' : ''}`}
+                onClick$={() => { gameState.exportFormat = 'json'; updateExportContent(); }}
+              >
+                JSON
+              </button>
+            </div>
+            
+            <textarea
+              class="export-textarea"
+              value={gameState.exportedContent}
+              readOnly
+            />
+            
+            <div class="modal-actions">
+              <button class="btn btn-secondary" onClick$={closeExportModal}>
+                Cerrar
+              </button>
+              <button class="btn btn-secondary" onClick$={copyToClipboard}>
+                📋 Copiar
+              </button>
+              <button class="btn btn-primary" onClick$={downloadExport}>
+                💾 Descargar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 });

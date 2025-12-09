@@ -1,3 +1,24 @@
+# 🎮 Chess Engine - Qwik Web App
+
+Esta es una aplicación web interactiva para el Motor de Ajedrez Cuántico usando [Qwik](https://qwik.dev/).
+
+## 🚀 Instalación
+
+```bash
+# Desde la carpeta raíz del proyecto
+cd ejemplos/web/qwik-app
+
+# Instalar dependencias
+npm install
+
+# Iniciar en modo desarrollo
+npm start
+```
+
+> **Nota**: Asegúrate de haber compilado el motor de ajedrez primero con `npm run build` desde la carpeta raíz.
+
+---
+
 # Qwik City App ⚡️
 
 - [Qwik Docs](https://qwik.dev/)

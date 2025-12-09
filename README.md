@@ -32,16 +32,37 @@ Un motor de ajedrez completo que combina las reglas clásicas del ajedrez con me
 
 ## ✨ Características
 
+### 🎮 Ajedrez Core
 - ♟️ **Ajedrez Clásico Completo**: Todas las reglas FIDE (enroque, en passant, promoción)
 - ⚛️ **Mecánica Cuántica**: Superposición, entrelazamiento y colapso
-- 🤖 **IA Configurable**: Minimax con alfa-beta, profundidad 1-10
+- 🎲 **Variantes**: Chess960, King of the Hill, Three-Check, Horde, Crazyhouse, Atomic, Racing Kings, Antichess, **Chess960 Quantum**
+
+### 🤖 Inteligencia Artificial
+- 🧠 **Minimax con Alfa-Beta**: Profundidad configurable 1-10
+- 🎯 **MCTS**: Monte Carlo Tree Search con RAVE
+- 📊 **Evaluación Posicional**: Material, estructura, actividad, seguridad
+- 🔄 **Transposition Tables**: Zobrist hashing, killer moves, history heuristic
+
+### ⏱️ Control de Tiempo y Modos
 - ⏱️ **Reloj de Ajedrez**: Bullet, Blitz, Rapid, Classical, Fischer, Bronstein
 - 🎮 **32 Modos de Juego**: Clásicos, cuánticos, rápidos, entrenamiento
-- 📊 **Analizador**: Evaluación de posición, detección de tácticas
-- 💾 **Serialización**: FEN, PGN, QPGN (cuántico), JSON
-- 🌐 **Lichess API**: Opening Explorer, Cloud Analysis, Tablebase
-- 📕 **Opening Books**: Soporte Polyglot (.bin) para libros de aperturas
-- 📁 **Base de Datos PGN**: Cargar, buscar y analizar colecciones de partidas
+
+### 📊 Análisis
+- 📈 **Evaluador Posicional**: Material, peones, actividad, seguridad del rey
+- 🔍 **Analizador Táctico**: Clavadas, tenedores, descubiertas, rayos-X
+- 🗺️ **Heatmaps**: Control, ataque, defensa, movilidad, seguridad
+- 📚 **Historial de Partidas**: Estadísticas, análisis post-partida
+
+### 💾 Serialización y Datos
+- 💾 **Formatos**: FEN, PGN, QPGN (cuántico), JSON (`.chess.json`)
+- ✅ **Validación FEN**: Errores detallados y específicos
+- 🧩 **Modo Puzzle**: Tácticas con dificultad adaptativa (EASY/MEDIUM/HARD/EXPERT)
+
+### 🌐 Integración Externa
+- 🌐 **Lichess API**: Opening Explorer, Cloud Analysis, Tablebase, **Puzzles**
+- 📕 **Opening Books**: Soporte Polyglot (.bin)
+- 📁 **Base de Datos PGN**: Cargar, buscar y analizar colecciones
+- 🔌 **Protocolo UCI**: Conectar con GUIs de ajedrez (Arena, Cute Chess, etc.)
 
 ---
 
@@ -670,14 +691,14 @@ console.log(`Colapsos: ${stats.collapses}`);
 // Exportar estado completo
 const json = game.exportToJSON();
 
-// Guardar a archivo
-fs.writeFileSync('partida.json', JSON.stringify(json, null, 2));
+// Guardar a archivo (usa extensión .chess.json)
+fs.writeFileSync('partida.chess.json', JSON.stringify(json, null, 2));
 ```
 
 #### Importar desde JSON
 
 ```typescript
-const data = JSON.parse(fs.readFileSync('partida.json', 'utf-8'));
+const data = JSON.parse(fs.readFileSync('partida.chess.json', 'utf-8'));
 const game = importGameFromJSON(data);
 ```
 
@@ -840,6 +861,37 @@ for (const game of games) {
   console.log(`Resultado: ${game.winner || 'tablas'}`);
   console.log(`Apertura: ${game.opening?.name}`);
 }
+```
+
+#### Puzzles de Lichess
+
+```typescript
+import { LichessPuzzleAPI, OnlinePuzzleManager, PuzzleDifficulty } from 'quantum-chess-engine';
+
+// API directa de puzzles
+const api = new LichessPuzzleAPI();
+
+// Obtener puzzle del día
+const dailyPuzzle = await api.getDailyPuzzle();
+console.log(`Puzzle del día: ${dailyPuzzle.puzzle.id}`);
+console.log(`Rating: ${dailyPuzzle.puzzle.rating}`);
+console.log(`Tema: ${dailyPuzzle.puzzle.themes.join(', ')}`);
+console.log(`Solución: ${dailyPuzzle.puzzle.solution.join(' ')}`);
+
+// Obtener puzzle por ID
+const puzzle = await api.getPuzzleById('abc123');
+
+// Usando el manager con dificultad
+const manager = new OnlinePuzzleManager();
+
+// Cargar puzzle del día
+await manager.loadDailyPuzzle();
+
+// Cargar puzzle aleatorio por dificultad
+await manager.loadRandomPuzzle(PuzzleDifficulty.HARD);
+
+// Verificar movimiento del usuario
+const isCorrect = manager.checkMove('e2e4');
 ```
 
 ---
@@ -1199,12 +1251,26 @@ const databases = analyzer.databases;
 | `ChessAI` | Motor de inteligencia artificial |
 | `ChessClock` | Reloj de ajedrez |
 | `GameAnalyzer` | Analizador de partidas |
+| `TacticalAnalyzer` | Detección de tácticas (clavadas, tenedores, etc.) |
+| `PositionalEvaluator` | Evaluación posicional avanzada |
 | `GameSerializer` | Serialización de partidas |
 | `MoveGenerator` | Generador de movimientos legales |
 | `LichessAPI` | Conexión a API de Lichess |
 | `OpeningBook` | Lector de libros de aperturas Polyglot |
 | `PGNDatabase` | Base de datos de partidas PGN |
 | `EnhancedAnalyzer` | Analizador mejorado con bases de datos |
+| `MonteCarloTreeSearch` | Monte Carlo Tree Search |
+| `HeatmapGenerator` | Generador de heatmaps |
+| `HeatmapRenderer` | Renderizado ASCII/SVG de heatmaps |
+| `PuzzleManager` | Gestión de puzzles tácticos |
+| `VariantManager` | Gestión de variantes de ajedrez |
+| `Chess960` | Generador de posiciones Chess960 |
+| `UCIProtocol` | Protocolo UCI para GUIs |
+| `FENValidator` | Validación avanzada de FEN |
+| `GameHistoryManager` | Gestión de historial de partidas |
+| `PostGameAnalyzer` | Análisis post-partida |
+| `TacticalAnalyzer` | Análisis táctico (clavadas, tenedores, etc.) |
+| `PositionalEvaluator` | Evaluación posicional avanzada |
 
 ### Funciones de Conveniencia
 
@@ -1225,6 +1291,23 @@ const databases = analyzer.databases;
 | `createOfflineAnalyzer(book, pgns)` | Crear analizador offline |
 | `createBasicOpeningBook()` | Crear libro de aperturas básico |
 | `loadPGNDatabase(path)` | Cargar base de datos PGN |
+
+### Nuevas Funciones Avanzadas
+
+| Función | Descripción |
+|---------|-------------|
+| `HeatmapGenerator` | Generar heatmaps de tablero |
+| `HeatmapRenderer` | Renderizar heatmaps a ASCII/SVG |
+| `TacticalAnalyzer` | Analizar tácticas (clavadas, tenedores) |
+| `PositionalEvaluator` | Evaluación posicional completa |
+| `PuzzleManager` | Gestión de puzzles tácticos |
+| `VariantManager` | Crear juegos de variantes |
+| `Chess960` | Generar posiciones Chess960 |
+| `MonteCarloTreeSearch` | Motor MCTS para búsqueda |
+| `UCIProtocol` | Protocolo UCI para GUIs |
+| `FENValidator` | Validación FEN con errores detallados |
+| `GameHistoryManager` | Gestionar historial de partidas |
+| `PostGameAnalyzer` | Análisis post-partida |
 
 ### Enums
 

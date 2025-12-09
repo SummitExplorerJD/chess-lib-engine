@@ -7,10 +7,20 @@
  * donde puedes configurar todos los parámetros y
  * jugar contra la IA o contra otro jugador.
  * 
+ * NUEVAS FUNCIONALIDADES:
+ * - Análisis táctico (clavadas, tenedores, etc.)
+ * - Evaluación posicional avanzada
+ * - Heatmaps del tablero
+ * - Sugerencias con MCTS
+ * - Variantes de ajedrez (Chess960, etc.)
+ * - Modo puzzle
+ * 
  * Ejecutar: npx ts-node ejemplos/13-juego-interactivo.ts
  */
 
 import * as readline from 'readline';
+import * as fs from 'fs';
+import * as path from 'path';
 import {
   // Core
   createGame,
@@ -42,7 +52,30 @@ import {
   
   // Análisis
   GameAnalyzer,
-  formatScore
+  formatScore,
+  
+  // Serialización
+  GameSerializer,
+  importGameFromFEN,
+  importGameFromJSON,
+  PGNSerializer,
+  
+  // Nuevas funcionalidades
+  TacticalAnalyzer,
+  PositionalEvaluator,
+  HeatmapGenerator,
+  HeatmapRenderer,
+  MonteCarloTreeSearch,
+  Chess960,
+  VariantType,
+  VariantManager,
+  PuzzleManager,
+  PuzzleTheme,
+  PuzzleDifficulty,
+  DIFFICULTY_RANGES,
+  OnlinePuzzleManager,
+  LichessPuzzleAPI,
+  QuantumBoard
 } from '../src/index';
 
 // ============================================
@@ -83,11 +116,12 @@ function mostrarTitulo(): void {
 // ============================================
 
 interface ConfiguracionPartida {
-  modoJuego: 'clasico' | 'cuantico-basico' | 'cuantico-avanzado' | 'cuantico-experto';
+  modoJuego: 'clasico' | 'cuantico-basico' | 'cuantico-avanzado' | 'cuantico-experto' | 'chess960' | 'chess960-cuantico-basico' | 'chess960-cuantico-avanzado' | 'chess960-cuantico-experto';
   tipoOponente: 'humano' | 'ia';
   dificultadIA?: AIDifficulty;
   controlTiempo: TimeControlConfig | null;
   colorJugador: Color;
+  chess960Position?: number;
 }
 
 async function configurarPartida(): Promise<ConfiguracionPartida> {
@@ -104,14 +138,45 @@ async function configurarPartida(): Promise<ConfiguracionPartida> {
   console.log('   2. Cuántico Básico (solo SPLIT)');
   console.log('   3. Cuántico Avanzado (SPLIT + ENTANGLE)');
   console.log('   4. Cuántico Experto (todas las mecánicas)');
+  console.log('   5. Chess960 (Fischer Random)');
+  console.log('   6. Chess960 + Cuántico Básico');
+  console.log('   7. Chess960 + Cuántico Avanzado');
+  console.log('   8. Chess960 + Cuántico Experto');
   console.log('');
   
   let modoJuego: ConfiguracionPartida['modoJuego'] = 'clasico';
-  const opcionModo = await pregunta('Selecciona modo (1-4) [1]: ');
+  let chess960Position: number | undefined;
+  const opcionModo = await pregunta('Selecciona modo (1-8) [1]: ');
+  
+  // Función auxiliar para configurar posición Chess960
+  const configurarChess960 = async () => {
+    const posInput = await pregunta('Número de posición (0-959) o Enter para aleatorio: ');
+    chess960Position = posInput ? parseInt(posInput) : undefined;
+    if (chess960Position !== undefined && (chess960Position < 0 || chess960Position > 959)) {
+      chess960Position = undefined;
+    }
+  };
+  
   switch (opcionModo) {
     case '2': modoJuego = 'cuantico-basico'; break;
     case '3': modoJuego = 'cuantico-avanzado'; break;
     case '4': modoJuego = 'cuantico-experto'; break;
+    case '5': 
+      modoJuego = 'chess960';
+      await configurarChess960();
+      break;
+    case '6':
+      modoJuego = 'chess960-cuantico-basico';
+      await configurarChess960();
+      break;
+    case '7':
+      modoJuego = 'chess960-cuantico-avanzado';
+      await configurarChess960();
+      break;
+    case '8':
+      modoJuego = 'chess960-cuantico-experto';
+      await configurarChess960();
+      break;
     default: modoJuego = 'clasico';
   }
   
@@ -211,7 +276,8 @@ async function configurarPartida(): Promise<ConfiguracionPartida> {
     tipoOponente,
     dificultadIA,
     controlTiempo,
-    colorJugador
+    colorJugador,
+    chess960Position
   };
 }
 
@@ -220,6 +286,18 @@ async function configurarPartida(): Promise<ConfiguracionPartida> {
 // ============================================
 
 function crearJuego(config: ConfiguracionPartida): QuantumChessEngine {
+  // Función auxiliar para configurar Chess960
+  const setupChess960 = (game: QuantumChessEngine): QuantumChessEngine => {
+    const board = game.getBoard();
+    const position = config.chess960Position !== undefined 
+      ? Chess960.generatePosition(config.chess960Position)
+      : Chess960.generateRandomPosition();
+    Chess960.setupBoard(board, position);
+    console.log(`\n🎲 Chess960 Posición #${position.positionNumber}`);
+    console.log(`   Piezas: ${position.pieces.join(' ')}\n`);
+    return game;
+  };
+
   switch (config.modoJuego) {
     case 'cuantico-basico':
       return createGame({
@@ -233,6 +311,34 @@ function crearJuego(config: ConfiguracionPartida): QuantumChessEngine {
       return createAdvancedGame();
     case 'cuantico-experto':
       return createExpertGame();
+    case 'chess960': {
+      // Crear partida clásica y configurar Chess960
+      return setupChess960(createClassicalGame());
+    }
+    case 'chess960-cuantico-basico': {
+      // Chess960 con mecánicas cuánticas básicas (solo SPLIT)
+      const game = createGame({
+        allowSplit: true,
+        allowEntangle: false,
+        allowMeasure: false,
+        maxSuperpositions: 2,
+        maxEntanglements: 0
+      });
+      console.log('🌀 Modo: Chess960 + Cuántico Básico (SPLIT habilitado)\n');
+      return setupChess960(game);
+    }
+    case 'chess960-cuantico-avanzado': {
+      // Chess960 con mecánicas cuánticas avanzadas (SPLIT + ENTANGLE)
+      const game = createAdvancedGame();
+      console.log('🌀 Modo: Chess960 + Cuántico Avanzado (SPLIT + ENTANGLE)\n');
+      return setupChess960(game);
+    }
+    case 'chess960-cuantico-experto': {
+      // Chess960 con todas las mecánicas cuánticas
+      const game = createExpertGame();
+      console.log('🌀 Modo: Chess960 + Cuántico Experto (Todas las mecánicas)\n');
+      return setupChess960(game);
+    }
     default:
       return createClassicalGame();
   }
@@ -248,6 +354,11 @@ class PartidaInteractiva {
   private ia: ChessAI | null = null;
   private reloj: ChessClock | null = null;
   private analyzer: GameAnalyzer;
+  private tacticalAnalyzer: TacticalAnalyzer;
+  private positionalEvaluator: PositionalEvaluator;
+  private heatmapGenerator: HeatmapGenerator;
+  private heatmapRenderer: HeatmapRenderer;
+  private mcts: MonteCarloTreeSearch;
   private historial: string[] = [];
   private numeroMovimiento: number = 1;
   
@@ -255,6 +366,11 @@ class PartidaInteractiva {
     this.game = game;
     this.config = config;
     this.analyzer = new GameAnalyzer(game.getBoard());
+    this.tacticalAnalyzer = new TacticalAnalyzer(game.getBoard());
+    this.positionalEvaluator = new PositionalEvaluator(game.getBoard());
+    this.heatmapGenerator = new HeatmapGenerator();
+    this.heatmapRenderer = new HeatmapRenderer({ showValues: true });
+    this.mcts = new MonteCarloTreeSearch({ maxIterations: 500, maxTime: 2000 });
     
     // Configurar IA si aplica
     if (config.tipoOponente === 'ia' && config.dificultadIA) {
@@ -400,7 +516,12 @@ class PartidaInteractiva {
     console.log('   "list" o "l" - Ver todos los movimientos legales');
     console.log('   "eval" o "e" - Ver evaluación detallada');
     console.log('   "hint" o "h" - Obtener sugerencia');
+    console.log('   "tactics" o "t" - Ver análisis táctico');
+    console.log('   "positional" o "p" - Ver evaluación posicional');
+    console.log('   "heatmap" o "hm" - Ver heatmap de control');
+    console.log('   "mcts" o "m" - Sugerencia con MCTS');
     console.log('   "fen"        - Ver posición FEN');
+    console.log('   "save" o "s" - Guardar partida');
     console.log('   "resign" o "r" - Rendirse');
     console.log('   "quit" o "q" - Salir del juego');
     console.log('─'.repeat(60));
@@ -449,8 +570,132 @@ class PartidaInteractiva {
         continue;
       }
       
+      if (cmd === 'tactics' || cmd === 't') {
+        console.log('\n🔍 ANÁLISIS TÁCTICO:');
+        const analysis = this.tacticalAnalyzer.analyze(this.getTurnoActual());
+        console.log(`   Score táctico: ${analysis.score.toFixed(2)}`);
+        
+        if (analysis.tactics.length > 0) {
+          console.log('\n   Tácticas encontradas:');
+          for (const tactic of analysis.tactics.slice(0, 5)) {
+            console.log(`   • ${tactic.type}: ${tactic.description}`);
+            console.log(`     Valor: ${tactic.value}, Atacante: ${tactic.attacker}`);
+          }
+        } else {
+          console.log('   No se encontraron tácticas activas');
+        }
+        
+        if (analysis.threats.length > 0) {
+          console.log('\n   Amenazas:');
+          for (const threat of analysis.threats.slice(0, 3)) {
+            console.log(`   ⚠️ ${threat}`);
+          }
+        }
+        
+        if (analysis.hangingPieces.length > 0) {
+          console.log('\n   Piezas colgadas:');
+          for (const piece of analysis.hangingPieces) {
+            console.log(`   🎯 ${piece}`);
+          }
+        }
+        continue;
+      }
+      
+      if (cmd === 'positional' || cmd === 'p') {
+        console.log('\n📊 EVALUACIÓN POSICIONAL:');
+        const posEval = this.positionalEvaluator.evaluate(this.getTurnoActual());
+        console.log(`   Score total: ${posEval.total.toFixed(2)}`);
+        console.log(`   Material: ${posEval.material.toFixed(2)}`);
+        console.log(`   Control del centro: ${posEval.centerControl.toFixed(2)}`);
+        console.log(`   Coordinación: ${posEval.coordination.toFixed(2)}`);
+        console.log(`   Seguridad del rey: ${posEval.kingSafety.toFixed(2)}`);
+        console.log(`   Estructura de peones: ${posEval.pawnStructure.toFixed(2)}`);
+        console.log(`   Actividad de piezas: ${posEval.pieceActivity.toFixed(2)}`);
+        console.log(`   Espacio: ${posEval.space.toFixed(2)}`);
+        continue;
+      }
+      
+      if (cmd === 'heatmap' || cmd === 'hm') {
+        console.log('\n🗺️ HEATMAP DE CONTROL:');
+        const heatmap = this.heatmapGenerator.generateControlHeatmap(this.game, 'both');
+        const ascii = this.heatmapRenderer.renderToASCII(heatmap);
+        console.log(ascii);
+        console.log('   (Valores positivos = control blancas, negativos = control negras)');
+        continue;
+      }
+      
+      if (cmd === 'mcts' || cmd === 'm') {
+        console.log('\n🎲 Calculando con MCTS...');
+        const resultado = this.mcts.findBestMove(this.game);
+        if (resultado.bestMove) {
+          console.log(`   Mejor movimiento: ${resultado.bestMove.notation}`);
+          console.log(`   Win rate: ${(resultado.winRate * 100).toFixed(1)}%`);
+          console.log(`   Simulaciones: ${resultado.totalSimulations}`);
+          console.log(`   Confianza: ${(resultado.confidence * 100).toFixed(1)}%`);
+          if (resultado.principalVariation.length > 0) {
+            const pv = resultado.principalVariation.slice(0, 5).map(m => m.notation).join(' ');
+            console.log(`   Variación principal: ${pv}`);
+          }
+        }
+        continue;
+      }
+      
       if (cmd === 'fen') {
         console.log(`\n📄 FEN: ${this.game.exportToFEN()}`);
+        continue;
+      }
+      
+      if (cmd === 'save' || cmd === 's') {
+        console.log('\n💾 GUARDAR PARTIDA:');
+        console.log('   1. PGN');
+        console.log('   2. FEN');
+        console.log('   3. JSON');
+        console.log('   4. Cancelar');
+        const opGuardar = await pregunta('Formato (1-4): ');
+        
+        if (opGuardar === '4') continue;
+        
+        const nombreArchivo = await pregunta('Nombre del archivo (sin extensión) [partida]: ') || 'partida';
+        const metadata = {
+          event: 'Partida Interactiva',
+          site: 'Quantum Chess Console',
+          date: new Date().toISOString().split('T')[0],
+          white: this.config.tipoOponente === 'ia' && this.config.colorJugador === Color.BLACK ? 'IA' : 'Jugador',
+          black: this.config.tipoOponente === 'ia' && this.config.colorJugador === Color.WHITE ? 'IA' : 'Jugador'
+        };
+        
+        try {
+          let contenido: string;
+          let extension: string;
+          
+          switch (opGuardar) {
+            case '1':
+              contenido = this.game.export('pgn', metadata);
+              extension = 'pgn';
+              break;
+            case '2':
+              contenido = this.game.exportToFEN();
+              extension = 'fen';
+              break;
+            case '3':
+              contenido = this.game.export('json', metadata);
+              extension = 'chess.json';
+              break;
+            default:
+              continue;
+          }
+          
+          // Crear carpeta exports si no existe
+          const exportDir = path.join(process.cwd(), 'exports');
+          if (!fs.existsSync(exportDir)) {
+            fs.mkdirSync(exportDir, { recursive: true });
+          }
+          const rutaArchivo = path.join(exportDir, `${nombreArchivo}.${extension}`);
+          fs.writeFileSync(rutaArchivo, contenido, 'utf-8');
+          console.log(`✅ Guardado en: ${rutaArchivo}`);
+        } catch (err) {
+          console.log(`❌ Error al guardar: ${err}`);
+        }
         continue;
       }
       
@@ -566,8 +811,10 @@ class PartidaInteractiva {
       this.game.makeMove(movimiento);
       this.historial.push(movimiento.notation);
       
-      // Actualizar analizador
+      // Actualizar analizadores
       this.analyzer = new GameAnalyzer(this.game.getBoard());
+      this.tacticalAnalyzer = new TacticalAnalyzer(this.game.getBoard());
+      this.positionalEvaluator = new PositionalEvaluator(this.game.getBoard());
       
       // Cambiar reloj
       if (this.reloj) {
@@ -579,6 +826,9 @@ class PartidaInteractiva {
     if (this.reloj) {
       this.reloj.stop();
     }
+    
+    // Guardar referencia a la última partida
+    ultimaPartida = this.game;
   }
   
   private mostrarFinPartida(gameState: { status: string; currentTurn: Color }): void {
@@ -629,11 +879,15 @@ async function menuPrincipal(): Promise<void> {
     console.log('   1. 🎮 Nueva Partida');
     console.log('   2. ⚡ Partida Rápida (Clásico vs IA Media)');
     console.log('   3. 🔮 Partida Cuántica Rápida');
-    console.log('   4. 📖 Instrucciones');
-    console.log('   5. 🚪 Salir');
+    console.log('   4. 🎲 Partida Chess960');
+    console.log('   5. 🧩 Modo Puzzle');
+    console.log('   6. 📥 Importar Partida');
+    console.log('   7. 📤 Exportar Última Partida');
+    console.log('   8. 📖 Instrucciones');
+    console.log('   9. 🚪 Salir');
     console.log('');
     
-    const opcion = await pregunta('Selecciona una opción (1-5): ');
+    const opcion = await pregunta('Selecciona una opción (1-9): ');
     
     switch (opcion) {
       case '1': {
@@ -678,6 +932,44 @@ async function menuPrincipal(): Promise<void> {
       }
       
       case '4': {
+        // Partida Chess960
+        const position = Chess960.generateRandomPosition();
+        console.log(`\n🎲 Chess960 Posición #${position.positionNumber}`);
+        console.log(`   Piezas: ${position.pieces.join(' ')}`);
+        const config: ConfiguracionPartida = {
+          modoJuego: 'chess960',
+          tipoOponente: 'ia',
+          dificultadIA: AIDifficulty.MEDIUM,
+          controlTiempo: null,
+          colorJugador: Color.WHITE,
+          chess960Position: position.positionNumber
+        };
+        const game = crearJuego(config);
+        const partida = new PartidaInteractiva(game, config);
+        await partida.jugar();
+        await pregunta('\nPresiona Enter para continuar...');
+        break;
+      }
+      
+      case '5': {
+        // Modo Puzzle
+        await modoPuzzle();
+        break;
+      }
+      
+      case '6': {
+        // Importar Partida
+        await importarPartida();
+        break;
+      }
+      
+      case '7': {
+        // Exportar Última Partida
+        await exportarPartida();
+        break;
+      }
+      
+      case '8': {
         limpiarPantalla();
         console.log(`
 ╔══════════════════════════════════════════════════════════╗
@@ -700,16 +992,36 @@ async function menuPrincipal(): Promise<void> {
    • list / l  → Ver todos los movimientos legales
    • eval / e  → Ver evaluación de la posición
    • hint / h  → Obtener sugerencia de movimiento
+   • tactics / t → Ver análisis táctico
+   • positional / p → Ver evaluación posicional
+   • heatmap / hm → Ver heatmap de control
+   • mcts / m → Sugerencia con Monte Carlo
    • fen       → Ver posición en formato FEN
+   • save      → Guardar partida actual
    • resign / r → Rendirse
    • quit / q  → Salir del juego
 
-🔮 MODOS CUÁNTICOS:
+🔮 MODOS DE JUEGO:
 
    • Clásico: Ajedrez tradicional sin mecánicas cuánticas
    • Cuántico Básico: Permite SPLIT (dividir piezas)
    • Cuántico Avanzado: Añade ENTANGLE (entrelazar piezas)
    • Cuántico Experto: Todas las mecánicas cuánticas
+   • Chess960: Fischer Random con posición aleatoria
+
+📁 IMPORTAR/EXPORTAR:
+
+   Formatos soportados:
+   • FEN - Posición del tablero
+   • PGN - Partida estándar
+   • QPGN - Partida cuántica
+   • JSON - Estado completo
+
+🧩 MODO PUZZLE:
+
+   Resuelve problemas tácticos de diferentes temas:
+   • Jaque Mate, Tenedor, Clavada, Ataque doble
+   • Descubierta, Rayos-X, Deflexión, Atracción
 
 ⏱️  CONTROLES DE TIEMPO:
 
@@ -722,7 +1034,7 @@ async function menuPrincipal(): Promise<void> {
         break;
       }
       
-      case '5':
+      case '9':
         console.log('\n👋 ¡Hasta pronto!\n');
         rl.close();
         process.exit(0);
@@ -731,6 +1043,629 @@ async function menuPrincipal(): Promise<void> {
       default:
         console.log('\n❌ Opción no válida');
         await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
+}
+
+// ============================================
+// VARIABLE GLOBAL PARA ÚLTIMA PARTIDA
+// ============================================
+
+let ultimaPartida: QuantumChessEngine | null = null;
+
+// ============================================
+// IMPORTAR PARTIDA
+// ============================================
+
+async function importarPartida(): Promise<void> {
+  limpiarPantalla();
+  console.log(`
+╔══════════════════════════════════════════════════════════╗
+║                  📥 IMPORTAR PARTIDA                     ║
+╚══════════════════════════════════════════════════════════╝
+  `);
+
+  console.log('Opciones de importación:');
+  console.log('   1. Desde archivo');
+  console.log('   2. Pegar FEN');
+  console.log('   3. Pegar PGN');
+  console.log('   4. Volver');
+  console.log('');
+  
+  const opcion = await pregunta('Selecciona opción (1-4): ');
+  
+  switch (opcion) {
+    case '1': {
+      // Importar desde archivo
+      const rutaArchivo = await pregunta('\nRuta del archivo: ');
+      
+      if (!rutaArchivo) {
+        console.log('❌ Ruta vacía');
+        break;
+      }
+      
+      try {
+        const rutaAbsoluta = path.resolve(rutaArchivo);
+        
+        if (!fs.existsSync(rutaAbsoluta)) {
+          console.log(`❌ El archivo no existe: ${rutaAbsoluta}`);
+          break;
+        }
+        
+        const contenido = fs.readFileSync(rutaAbsoluta, 'utf-8');
+        const formato = GameSerializer.detectFormat(contenido);
+        
+        if (!formato) {
+          console.log('❌ No se pudo detectar el formato del archivo');
+          break;
+        }
+        
+        console.log(`\n📄 Formato detectado: ${formato.toUpperCase()}`);
+        
+        let game: QuantumChessEngine;
+        
+        if (formato === 'fen') {
+          game = importGameFromFEN(contenido.trim());
+          console.log('\n✅ Posición FEN importada:');
+        } else if (formato === 'json') {
+          game = createClassicalGame();
+          game.importFromJSON(contenido);
+          console.log('\n✅ Partida JSON importada:');
+        } else if (formato === 'pgn' || formato === 'qpgn') {
+          // Parsear PGN y recrear movimientos
+          const pgnData = PGNSerializer.parse(contenido);
+          game = createClassicalGame();
+          
+          console.log(`\n📝 Metadatos:`);
+          console.log(`   Evento: ${pgnData.metadata.event || 'N/A'}`);
+          console.log(`   Blancas: ${pgnData.metadata.white || 'N/A'}`);
+          console.log(`   Negras: ${pgnData.metadata.black || 'N/A'}`);
+          console.log(`   Resultado: ${pgnData.result}`);
+          console.log(`   Movimientos: ${pgnData.moves.length}`);
+          
+          // Intentar reproducir movimientos
+          let movimientosReproducidos = 0;
+          for (const movPGN of pgnData.moves) {
+            const movimientos = game.getLegalMoves();
+            // Buscar movimiento que coincida
+            const mov = movimientos.find(m => 
+              m.notation === movPGN || 
+              m.notation.replace(/-/g, '') === movPGN.replace(/-/g, '')
+            );
+            if (mov) {
+              game.makeMove(mov);
+              movimientosReproducidos++;
+            } else {
+              console.log(`   ⚠️ No se pudo reproducir: ${movPGN}`);
+              break;
+            }
+          }
+          console.log(`\n✅ Reproducidos ${movimientosReproducidos}/${pgnData.moves.length} movimientos:`);
+        } else {
+          console.log('❌ Formato no soportado');
+          break;
+        }
+        
+        console.log(game.printBoard());
+        console.log(`\nFEN actual: ${game.exportToFEN()}`);
+        
+        // Preguntar si continuar jugando
+        const continuar = await pregunta('\n¿Continuar jugando desde esta posición? (s/n): ');
+        if (continuar.toLowerCase() === 's') {
+          ultimaPartida = game;
+          const config: ConfiguracionPartida = {
+            modoJuego: 'clasico',
+            tipoOponente: 'humano',
+            controlTiempo: null,
+            colorJugador: game.getGameState().currentTurn
+          };
+          const partida = new PartidaInteractiva(game, config);
+          await partida.jugar();
+        }
+      } catch (err) {
+        console.log(`❌ Error al importar: ${err}`);
+      }
+      break;
+    }
+    
+    case '2': {
+      // Importar FEN
+      console.log('\n📝 Pega el FEN (posición del tablero):');
+      const fen = await pregunta('FEN: ');
+      
+      if (!fen) {
+        console.log('❌ FEN vacío');
+        break;
+      }
+      
+      try {
+        const game = importGameFromFEN(fen.trim());
+        console.log('\n✅ Posición importada:');
+        console.log(game.printBoard());
+        
+        const continuar = await pregunta('\n¿Continuar jugando? (s/n): ');
+        if (continuar.toLowerCase() === 's') {
+          ultimaPartida = game;
+          const config: ConfiguracionPartida = {
+            modoJuego: 'clasico',
+            tipoOponente: 'humano',
+            controlTiempo: null,
+            colorJugador: game.getGameState().currentTurn
+          };
+          const partida = new PartidaInteractiva(game, config);
+          await partida.jugar();
+        }
+      } catch (err) {
+        console.log(`❌ FEN inválido: ${err}`);
+      }
+      break;
+    }
+    
+    case '3': {
+      // Importar PGN
+      console.log('\n📝 Pega el PGN (termina con línea vacía):');
+      let pgn = '';
+      let linea = await pregunta('');
+      while (linea !== '') {
+        pgn += linea + '\n';
+        linea = await pregunta('');
+      }
+      
+      if (!pgn.trim()) {
+        console.log('❌ PGN vacío');
+        break;
+      }
+      
+      try {
+        const pgnData = PGNSerializer.parse(pgn);
+        const game = createClassicalGame();
+        
+        console.log(`\n📝 Metadatos:`);
+        console.log(`   Evento: ${pgnData.metadata.event || 'N/A'}`);
+        console.log(`   Blancas: ${pgnData.metadata.white || 'N/A'}`);
+        console.log(`   Negras: ${pgnData.metadata.black || 'N/A'}`);
+        console.log(`   Movimientos: ${pgnData.moves.length}`);
+        
+        // Reproducir movimientos
+        for (const movPGN of pgnData.moves) {
+          const movimientos = game.getLegalMoves();
+          const mov = movimientos.find(m => 
+            m.notation === movPGN || 
+            m.notation.replace(/-/g, '') === movPGN.replace(/-/g, '')
+          );
+          if (mov) {
+            game.makeMove(mov);
+          }
+        }
+        
+        console.log('\n✅ Partida importada:');
+        console.log(game.printBoard());
+        
+        const continuar = await pregunta('\n¿Continuar jugando? (s/n): ');
+        if (continuar.toLowerCase() === 's') {
+          ultimaPartida = game;
+          const config: ConfiguracionPartida = {
+            modoJuego: 'clasico',
+            tipoOponente: 'humano',
+            controlTiempo: null,
+            colorJugador: game.getGameState().currentTurn
+          };
+          const partida = new PartidaInteractiva(game, config);
+          await partida.jugar();
+        }
+      } catch (err) {
+        console.log(`❌ PGN inválido: ${err}`);
+      }
+      break;
+    }
+    
+    case '4':
+    default:
+      return;
+  }
+  
+  await pregunta('\nPresiona Enter para continuar...');
+}
+
+// ============================================
+// EXPORTAR PARTIDA
+// ============================================
+
+async function exportarPartida(): Promise<void> {
+  limpiarPantalla();
+  console.log(`
+╔══════════════════════════════════════════════════════════╗
+║                  📤 EXPORTAR PARTIDA                     ║
+╚══════════════════════════════════════════════════════════╝
+  `);
+
+  if (!ultimaPartida) {
+    console.log('❌ No hay ninguna partida para exportar.');
+    console.log('   Primero juega una partida desde el menú principal.');
+    await pregunta('\nPresiona Enter para continuar...');
+    return;
+  }
+
+  console.log('Formato de exportación:');
+  console.log('   1. FEN (solo posición actual)');
+  console.log('   2. PGN (partida estándar)');
+  console.log('   3. QPGN (partida cuántica)');
+  console.log('   4. JSON (estado completo)');
+  console.log('   5. Todos los formatos');
+  console.log('   6. Volver');
+  console.log('');
+  
+  const opcion = await pregunta('Selecciona formato (1-6): ');
+  
+  const metadata = {
+    event: 'Partida Interactiva',
+    site: 'Quantum Chess Console',
+    date: new Date().toISOString().split('T')[0],
+    white: 'Jugador',
+    black: 'Oponente'
+  };
+
+  const exportarFormato = async (formato: 'fen' | 'pgn' | 'qpgn' | 'json', extension: string) => {
+    const contenido = ultimaPartida!.export(formato, metadata);
+    
+    console.log(`\n📄 ${formato.toUpperCase()}:`);
+    console.log('─'.repeat(50));
+    console.log(contenido);
+    console.log('─'.repeat(50));
+    
+    const guardar = await pregunta(`\n¿Guardar en archivo? (s/n): `);
+    if (guardar.toLowerCase() === 's') {
+      const nombreArchivo = await pregunta(`Nombre del archivo (sin extensión) [partida]: `) || 'partida';
+      // Usar .chess.json para el formato JSON
+      const ext = formato === 'json' ? 'chess.json' : extension;
+      
+      // Crear carpeta exports si no existe
+      const exportDir = path.join(process.cwd(), 'exports');
+      if (!fs.existsSync(exportDir)) {
+        fs.mkdirSync(exportDir, { recursive: true });
+      }
+      const rutaArchivo = path.join(exportDir, `${nombreArchivo}.${ext}`);
+      
+      try {
+        fs.writeFileSync(rutaArchivo, contenido, 'utf-8');
+        console.log(`✅ Guardado en: ${rutaArchivo}`);
+      } catch (err) {
+        console.log(`❌ Error al guardar: ${err}`);
+      }
+    }
+  };
+
+  switch (opcion) {
+    case '1':
+      await exportarFormato('fen', 'fen');
+      break;
+    
+    case '2':
+      await exportarFormato('pgn', 'pgn');
+      break;
+    
+    case '3':
+      await exportarFormato('qpgn', 'qpgn');
+      break;
+    
+    case '4':
+      await exportarFormato('json', 'json');
+      break;
+    
+    case '5': {
+      // Exportar todos
+      const nombreBase = await pregunta('Nombre base para archivos [partida]: ') || 'partida';
+      
+      const formatos: Array<{ formato: 'fen' | 'pgn' | 'qpgn' | 'json'; ext: string }> = [
+        { formato: 'fen', ext: 'fen' },
+        { formato: 'pgn', ext: 'pgn' },
+        { formato: 'qpgn', ext: 'qpgn' },
+        { formato: 'json', ext: 'chess.json' }
+      ];
+      
+      console.log('\n📁 Exportando todos los formatos...\n');
+      
+      // Crear carpeta exports si no existe
+      const exportDir = path.join(process.cwd(), 'exports');
+      if (!fs.existsSync(exportDir)) {
+        fs.mkdirSync(exportDir, { recursive: true });
+      }
+      
+      for (const { formato, ext } of formatos) {
+        const contenido = ultimaPartida!.export(formato, metadata);
+        const rutaArchivo = path.join(exportDir, `${nombreBase}.${ext}`);
+        
+        try {
+          fs.writeFileSync(rutaArchivo, contenido, 'utf-8');
+          console.log(`   ✅ ${formato.toUpperCase()}: ${rutaArchivo}`);
+        } catch (err) {
+          console.log(`   ❌ ${formato.toUpperCase()}: Error - ${err}`);
+        }
+      }
+      break;
+    }
+    
+    case '6':
+    default:
+      return;
+  }
+  
+  await pregunta('\nPresiona Enter para continuar...');
+}
+
+// ============================================
+// MODO PUZZLE
+// ============================================
+
+async function modoPuzzle(): Promise<void> {
+  limpiarPantalla();
+  console.log(`
+╔══════════════════════════════════════════════════════════╗
+║                    🧩 MODO PUZZLE                        ║
+╚══════════════════════════════════════════════════════════╝
+  `);
+
+  // 0. Seleccionar fuente de puzzles
+  console.log('🌐 FUENTE DE PUZZLES:');
+  console.log('   1. Puzzles locales (incluidos en el motor)');
+  console.log('   2. Puzzle diario de Lichess (requiere internet)');
+  console.log('   3. Puzzle por ID de Lichess');
+  console.log('');
+  
+  const opcionFuente = await pregunta('Fuente (1-3) [1]: ');
+  
+  // Si es puzzle de Lichess
+  if (opcionFuente === '2' || opcionFuente === '3') {
+    await modoPuzzleLichess(opcionFuente === '3');
+    return;
+  }
+
+  // 1. Seleccionar dificultad
+  console.log('\n📊 NIVEL DE DIFICULTAD:');
+  console.log(`   1. ${DIFFICULTY_RANGES[PuzzleDifficulty.EASY].label} (Rating < 1200) - ${DIFFICULTY_RANGES[PuzzleDifficulty.EASY].description}`);
+  console.log(`   2. ${DIFFICULTY_RANGES[PuzzleDifficulty.MEDIUM].label} (Rating 1200-1600) - ${DIFFICULTY_RANGES[PuzzleDifficulty.MEDIUM].description}`);
+  console.log(`   3. ${DIFFICULTY_RANGES[PuzzleDifficulty.HARD].label} (Rating 1600-2000) - ${DIFFICULTY_RANGES[PuzzleDifficulty.HARD].description}`);
+  console.log(`   4. ${DIFFICULTY_RANGES[PuzzleDifficulty.EXPERT].label} (Rating > 2000) - ${DIFFICULTY_RANGES[PuzzleDifficulty.EXPERT].description}`);
+  console.log('   5. Adaptativo (basado en tu rating)');
+  console.log('');
+  
+  const opcionDificultad = await pregunta('Dificultad (1-5) [5]: ');
+  
+  let difficulty: PuzzleDifficulty | null = null;
+  switch (opcionDificultad) {
+    case '1': difficulty = PuzzleDifficulty.EASY; break;
+    case '2': difficulty = PuzzleDifficulty.MEDIUM; break;
+    case '3': difficulty = PuzzleDifficulty.HARD; break;
+    case '4': difficulty = PuzzleDifficulty.EXPERT; break;
+    default: difficulty = null; // Adaptativo
+  }
+  
+  if (difficulty) {
+    console.log(`\n✅ Dificultad: ${DIFFICULTY_RANGES[difficulty].label}\n`);
+  } else {
+    console.log('\n✅ Dificultad: Adaptativa (basada en tu nivel)\n');
+  }
+
+  // 2. Seleccionar tema
+  console.log('🎯 TEMA DEL PUZZLE:');
+  console.log('   1. Mate en 1');
+  console.log('   2. Mate en 2');
+  console.log('   3. Tenedor');
+  console.log('   4. Clavada');
+  console.log('   5. Cualquiera');
+  console.log('');
+  
+  const opcionTema = await pregunta('Tema (1-5) [5]: ');
+  
+  let theme: PuzzleTheme | null = null;
+  switch (opcionTema) {
+    case '1': theme = PuzzleTheme.MATE_IN_ONE; break;
+    case '2': theme = PuzzleTheme.MATE_IN_TWO; break;
+    case '3': theme = PuzzleTheme.FORK; break;
+    case '4': theme = PuzzleTheme.PIN; break;
+    default: theme = null; // Cualquiera
+  }
+  
+  const puzzleManager = new PuzzleManager();
+  
+  console.log('\n🧩 Buscando puzzle...\n');
+  
+  try {
+    // Obtener puzzle según criterios seleccionados
+    let puzzle = null;
+    
+    if (theme && difficulty) {
+      // Filtrar por tema y dificultad
+      const puzzles = puzzleManager.getPuzzlesByThemeAndDifficulty(theme, difficulty);
+      if (puzzles.length > 0) {
+        puzzle = puzzles[Math.floor(Math.random() * puzzles.length)];
+      }
+    } else if (difficulty) {
+      // Solo por dificultad
+      puzzle = puzzleManager.getRandomPuzzleByDifficulty(difficulty);
+    } else if (theme) {
+      // Solo por tema
+      const puzzles = puzzleManager.getPuzzlesByTheme(theme);
+      if (puzzles.length > 0) {
+        puzzle = puzzles[Math.floor(Math.random() * puzzles.length)];
+      }
+    } else {
+      // Adaptativo (basado en rating del jugador)
+      puzzle = puzzleManager.getRandomPuzzle();
+    }
+    
+    // Si no encontramos puzzle con los criterios, buscar aleatorio
+    if (!puzzle) {
+      console.log('⚠️ No se encontró puzzle con esos criterios, buscando uno aleatorio...\n');
+      puzzle = puzzleManager.getRandomPuzzle();
+    }
+    
+    if (!puzzle) {
+      console.log('No se pudo encontrar un puzzle. Intenta de nuevo.');
+      await pregunta('\nPresiona Enter para continuar...');
+      return;
+    }
+    
+    await jugarPuzzle(puzzleManager, puzzle, difficulty);
+    
+  } catch (e) {
+    console.log('Error al cargar puzzle:', e);
+  }
+  
+  await pregunta('\nPresiona Enter para continuar...');
+}
+
+// ============================================
+// MODO PUZZLE LICHESS
+// ============================================
+
+async function modoPuzzleLichess(porId: boolean): Promise<void> {
+  const onlineManager = new OnlinePuzzleManager();
+  const lichessApi = onlineManager.getLichessApi();
+  
+  console.log('\n🌐 Conectando con Lichess...\n');
+  
+  try {
+    let puzzle = null;
+    
+    if (porId) {
+      const puzzleId = await pregunta('Ingresa el ID del puzzle de Lichess: ');
+      if (!puzzleId) {
+        console.log('ID no válido.');
+        await pregunta('\nPresiona Enter para continuar...');
+        return;
+      }
+      
+      console.log(`\n🔍 Buscando puzzle ${puzzleId}...\n`);
+      puzzle = await lichessApi.getPuzzleById(puzzleId);
+    } else {
+      console.log('📅 Obteniendo puzzle diario...\n');
+      puzzle = await lichessApi.getDailyPuzzle();
+    }
+    
+    if (!puzzle) {
+      console.log('❌ No se pudo obtener el puzzle de Lichess.');
+      console.log('   Verifica tu conexión a internet e intenta de nuevo.');
+      await pregunta('\nPresiona Enter para continuar...');
+      return;
+    }
+    
+    // Agregar puzzle al manager y jugarlo
+    onlineManager.addPuzzles([puzzle]);
+    await jugarPuzzle(onlineManager, puzzle, null);
+    
+  } catch (e) {
+    console.log('Error al conectar con Lichess:', e);
+  }
+  
+  await pregunta('\nPresiona Enter para continuar...');
+}
+
+// ============================================
+// JUGAR PUZZLE (función común)
+// ============================================
+
+async function jugarPuzzle(
+  puzzleManager: PuzzleManager, 
+  puzzle: { 
+    id: string; 
+    fen: string; 
+    solution: string[]; 
+    themes: PuzzleTheme[]; 
+    rating: number; 
+    description?: string; 
+    toMove: Color; 
+    movesToWin: number; 
+  },
+  difficulty: PuzzleDifficulty | null
+): Promise<void> {
+  // Mostrar información del puzzle
+  const puzzleDifficulty = PuzzleManager.getPuzzleDifficulty(puzzle.rating);
+  const diffInfo = DIFFICULTY_RANGES[puzzleDifficulty];
+  
+  // Detectar si es puzzle de Lichess
+  const isLichess = puzzle.id.startsWith('lichess_');
+  
+  // Iniciar puzzle
+  puzzleManager.startPuzzle(puzzle);
+  
+  console.log('═══════════════════════════════════════════════════════════');
+  if (isLichess) {
+    console.log(`🌐 Puzzle de Lichess: ${puzzle.id.replace('lichess_', '')}`);
+  }
+  console.log(`📝 Tema: ${puzzle.themes.join(', ')}`);
+  console.log(`⭐ Rating: ${puzzle.rating} (${diffInfo.label})`);
+  console.log(`📖 Descripción: ${puzzle.description || 'Sin descripción'}`);
+  console.log(`♔ Turno: ${puzzle.toMove === Color.WHITE ? 'Blancas' : 'Negras'}`);
+  console.log('═══════════════════════════════════════════════════════════');
+  console.log('\n🎯 ¡Encuentra el mejor movimiento!\n');
+  
+  // Mostrar tablero
+  const game = createClassicalGame();
+  game.importFromFEN(puzzle.fen);
+  console.log(game.printBoard());
+  
+  // Comandos disponibles
+  console.log('Comandos: "hint" = pista, "quit" = rendirse, "stats" = estadísticas\n');
+  
+  // Intentar resolver
+  let intentos = 0;
+  const maxIntentos = difficulty === PuzzleDifficulty.EASY ? 5 : 
+                      difficulty === PuzzleDifficulty.MEDIUM ? 4 :
+                      difficulty === PuzzleDifficulty.HARD ? 3 : 
+                      difficulty === PuzzleDifficulty.EXPERT ? 2 : 3;
+  
+  while (intentos < maxIntentos) {
+    const respuesta = await pregunta('\n➤ Tu movimiento: ');
+    
+    if (respuesta.toLowerCase() === 'hint') {
+      const hint = puzzleManager.getHint();
+      if (hint) {
+        console.log(`💡 Pista (nivel ${hint.level}): ${hint.hint}`);
+      } else {
+        console.log('No hay pistas disponibles');
+      }
+      continue;
+    }
+    
+    if (respuesta.toLowerCase() === 'quit' || respuesta.toLowerCase() === 'q') {
+      console.log(`\n📝 La solución era: ${puzzle.solution.join(' → ')}`);
+      break;
+    }
+    
+    if (respuesta.toLowerCase() === 'stats') {
+      console.log('\n' + puzzleManager.getDetailedStats());
+      continue;
+    }
+    
+    const resultado = puzzleManager.tryMove(respuesta);
+    
+    if (resultado.correct) {
+      console.log('✅ ¡Correcto!');
+      
+      if (resultado.completed) {
+        console.log('\n🎉 ¡Puzzle completado! 🎉');
+        console.log(`\n📊 Tu nuevo rating: ${puzzleManager.getProgress().currentRating}`);
+        break;
+      } else {
+        console.log('Continúa con el siguiente movimiento...');
+        // Actualizar tablero
+        const moves = game.getLegalMoves();
+        const move = moves.find(m => m.notation.toLowerCase() === respuesta.toLowerCase());
+        if (move) {
+          game.makeMove(move);
+          console.log('\n' + game.printBoard());
+        }
+      }
+    } else {
+      intentos++;
+      console.log(`❌ Incorrecto. ${resultado.message}`);
+      console.log(`   Intentos restantes: ${maxIntentos - intentos}`);
+      
+      if (intentos >= maxIntentos) {
+        console.log(`\n📝 La solución era: ${puzzle.solution.join(' → ')}`);
+        console.log(`\n📊 Tu rating: ${puzzleManager.getProgress().currentRating}`);
+      }
     }
   }
 }

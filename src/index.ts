@@ -351,6 +351,201 @@ export {
 } from './enhanced-analyzer';
 
 // ============================================
+// REGLAS AVANZADAS - Empates y reglas especiales
+// ============================================
+
+export {
+  AdvancedRules,
+  DrawReason,
+  PositionHash,
+  MaterialCount,
+  canForceMate,
+  evaluateMaterialAdvantage
+} from './advanced-rules';
+
+// ============================================
+// MECÁNICAS CUÁNTICAS AVANZADAS
+// ============================================
+
+export {
+  QuantumMechanics,
+  QuantumMechanicsConfig,
+  TunnelingResult,
+  InterferenceResult,
+  DecoherenceConfig,
+  ObserverResult,
+  DEFAULT_QUANTUM_MECHANICS_CONFIG,
+  AdvancedQuantumMoveType
+} from './quantum-mechanics';
+
+// ============================================
+// ANALIZADOR TÁCTICO
+// ============================================
+
+export {
+  TacticalAnalyzer,
+  TacticalMotif,
+  TacticType as TacticalPatternType,
+  TacticalAnalysis
+} from './tactical-analyzer';
+
+// ============================================
+// TABLAS DE FINALES
+// ============================================
+
+export {
+  EndgameTablebase,
+  EndgameResult,
+  EndgameType,
+  MaterialSignature,
+  KingDistance
+} from './endgame-tablebase';
+
+// ============================================
+// EVALUADOR POSICIONAL
+// ============================================
+
+export {
+  PositionalEvaluator,
+  PositionalEvaluation,
+  EvaluationBreakdown,
+  MaterialBreakdown,
+  PawnStructureAnalysis,
+  PawnFeatures,
+  KingSafetyAnalysis,
+  KingSafetyFeatures,
+  PieceActivityAnalysis,
+  PieceFeatures,
+  CenterControlAnalysis
+} from './positional-evaluator';
+
+// ============================================
+// MODO PUZZLE
+// ============================================
+
+export {
+  PuzzleManager,
+  PuzzleGenerator,
+  Puzzle,
+  PuzzleTheme,
+  PuzzleAttempt,
+  PuzzleProgress,
+  PuzzleHint,
+  PuzzleDifficulty,
+  PuzzleDifficultyRange,
+  DIFFICULTY_RANGES,
+  LichessPuzzleAPI,
+  LichessDailyPuzzle,
+  LichessPuzzleResponse,
+  OnlinePuzzleManager
+} from './puzzle-mode';
+
+// ============================================
+// VARIANTES DE AJEDREZ
+// ============================================
+
+export {
+  Chess960,
+  HandicapGame,
+  SpecialVariants,
+  VariantManager,
+  Chess960Position,
+  HandicapConfig,
+  VariantType,
+  VariantState
+} from './variants';
+
+// ============================================
+// PROTOCOLO UCI
+// ============================================
+
+export {
+  UCIProtocol,
+  UCIServer,
+  UCIOption,
+  UCIInfo,
+  UCIGoParams
+} from './uci-protocol';
+
+// ============================================
+// MONTE CARLO TREE SEARCH
+// ============================================
+
+export {
+  MonteCarloTreeSearch,
+  MCTSConfig,
+  MCTSNode,
+  MCTSResult,
+  MCTSNodeStats,
+  ParallelMCTS,
+  MCTSWithRAVE
+} from './mcts';
+
+// ============================================
+// HEATMAPS - Visualización de control
+// ============================================
+
+export {
+  HeatmapGenerator,
+  HeatmapRenderer,
+  HeatmapData,
+  HeatmapType,
+  SquareControl,
+  HeatmapConfig,
+  HeatmapRenderOptions
+} from './heatmap';
+
+// ============================================
+// HISTORIAL Y ANÁLISIS POST-PARTIDA
+// ============================================
+
+export {
+  GameHistoryManager,
+  PostGameAnalyzer,
+  GameHistory,
+  HistoryMove,
+  PlayerInfo as GamePlayerInfo,
+  TimeControlInfo,
+  GameAnalysis as PostGameAnalysis,
+  MoveClassification as HistoryMoveClassification,
+  CriticalMoment as HistoryCriticalMoment,
+  PhaseAnalysis,
+  GameResult as HistoryGameResult,
+  MoveAnalysis as HistoryMoveAnalysis,
+  QuantumStateSnapshot
+} from './game-history';
+
+// ============================================
+// VALIDACIÓN DE FEN
+// ============================================
+
+export {
+  FENValidator,
+  FENValidationResult,
+  FENValidationError,
+  FENValidationWarning,
+  FENErrorType,
+  FENWarningType,
+  FENDetails,
+  PieceCount
+} from './fen-validator';
+
+// ============================================
+// TABLAS DE TRANSPOSICIÓN MEJORADAS
+// ============================================
+
+export {
+  EnhancedTranspositionTable,
+  ZobristHasher,
+  MoveOrderingTables,
+  TranspositionEntry,
+  TranspositionStats,
+  TranspositionConfig,
+  NodeType,
+  ReplacementScheme
+} from './enhanced-transposition';
+
+// ============================================
 // FUNCIONES DE EXPORTACIÓN/IMPORTACIÓN
 // ============================================
 
