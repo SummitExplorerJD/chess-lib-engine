@@ -108,6 +108,26 @@ export class QuantumChessEngine {
     return this.board;
   }
 
+  /**
+   * Clona el motor actual de forma eficiente
+   * Este método copia el estado directamente sin depender del historial de movimientos
+   */
+  clone(): QuantumChessEngine {
+    const cloned = new QuantumChessEngine(this.config);
+    
+    // Clonar el tablero directamente
+    cloned.board = this.board.clone();
+    cloned.moveGenerator.setBoard(cloned.board);
+    
+    // Copiar estado del juego
+    cloned.currentTurn = this.currentTurn;
+    cloned.gameStatus = this.gameStatus;
+    cloned.moveHistory = [...this.moveHistory];
+    cloned.collapseHistory = [...this.collapseHistory];
+    
+    return cloned;
+  }
+
   // Obtener piezas capturadas
   getCapturedPieces(): { white: QuantumPiece[]; black: QuantumPiece[] } {
     return {
@@ -821,16 +841,86 @@ export class QuantumChessEngine {
     
     this.moveGenerator.setBoard(this.board);
     
-    // Restaurar estado
-    this.currentTurn = game.currentTurn;
-    this.collapseHistory = [...game.collapses];
+    // Reiniciar estado
+    this.currentTurn = Color.WHITE;
+    this.collapseHistory = [];
     this.moveHistory = [];
     
-    // TODO: Replay de movimientos para reconstruir estado exacto
-    // Por ahora, cargamos la posición final
-    if (game.currentPosition && game.currentPosition !== game.initialPosition) {
-      // Si la posición actual es diferente de la inicial, cargarla
-      // Nota: Esto no restaura el estado cuántico completo
+    // Reproducir movimientos guardados
+    if (game.moves && game.moves.length > 0) {
+      for (const savedMove of game.moves) {
+        // Obtener movimientos legales
+        const legalMoves = this.getLegalMoves(true);
+        
+        // Buscar el movimiento que coincida
+        let matchedMove: GeneratedMove | undefined;
+        
+        // 1. Intentar coincidencia exacta por posiciones from/to (más confiable)
+        matchedMove = legalMoves.find(m => 
+          m.from.file === savedMove.from.file &&
+          m.from.rank === savedMove.from.rank &&
+          (Array.isArray(savedMove.to) 
+            ? (Array.isArray(m.to) && 
+               savedMove.to.length === m.to.length &&
+               savedMove.to.every((t, i) => 
+                 t.file === (m.to as Position[])[i].file && 
+                 t.rank === (m.to as Position[])[i].rank
+               ))
+            : (!Array.isArray(m.to) && 
+               (m.to as Position).file === (savedMove.to as Position).file && 
+               (m.to as Position).rank === (savedMove.to as Position).rank)
+          ) &&
+          m.type === savedMove.type
+        );
+        
+        // 2. Intentar coincidencia por notación exacta
+        if (!matchedMove) {
+          matchedMove = legalMoves.find(m => m.notation === savedMove.notation);
+        }
+        
+        // 3. Intentar coincidencia por notación normalizada (sin posición origen)
+        if (!matchedMove) {
+          const normalizeNotation = (n: string) => 
+            n.replace(/[a-h][1-8]x/g, 'x') // "Bg5xe7" -> "Bxe7"
+             .replace(/[+#]/g, '');         // Quitar jaque/mate
+          
+          const savedNorm = normalizeNotation(savedMove.notation);
+          matchedMove = legalMoves.find(m => normalizeNotation(m.notation) === savedNorm);
+        }
+        
+        // 4. Intentar por pieceId y tipo
+        if (!matchedMove) {
+          matchedMove = legalMoves.find(m => 
+            m.pieceId === savedMove.pieceId &&
+            m.type === savedMove.type
+          );
+        }
+        
+        if (matchedMove) {
+          // Si hay promoción, asegurar que el tipo de promoción coincida
+          if (savedMove.isPromotion && savedMove.promotionPiece) {
+            matchedMove = {
+              ...matchedMove,
+              isPromotion: true,
+              promotionPiece: savedMove.promotionPiece
+            };
+          }
+          
+          const result = this.makeMove(matchedMove);
+          if (!result.success) {
+            console.warn(`No se pudo reproducir movimiento ${savedMove.notation}: ${result.message}`);
+            break;
+          }
+        } else {
+          console.warn(`No se encontró movimiento legal para: ${savedMove.notation}`);
+          break;
+        }
+      }
+    }
+    
+    // Restaurar colapsos (si no se pudieron reproducir los movimientos)
+    if (game.collapses && game.collapses.length > this.collapseHistory.length) {
+      this.collapseHistory = [...game.collapses];
     }
     
     this.updateGameStatus();

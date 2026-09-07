@@ -832,23 +832,17 @@ export class ChessAI {
   // ============================================
 
   /**
-   * Clona el motor actual
+   * Clona el motor actual de forma eficiente
    */
   private cloneEngine(): QuantumChessEngine {
-    const json = this.engine.export('json');
-    const newEngine = new QuantumChessEngine(this.engine.getConfig());
-    newEngine.importFromJSON(json);
-    return newEngine;
+    return this.engine.clone();
   }
 
   /**
-   * Clona un motor específico
+   * Clona un motor específico de forma eficiente
    */
   private cloneEngineFrom(engine: QuantumChessEngine): QuantumChessEngine {
-    const json = engine.export('json');
-    const newEngine = new QuantumChessEngine(engine.getConfig());
-    newEngine.importFromJSON(json);
-    return newEngine;
+    return engine.clone();
   }
 
   /**

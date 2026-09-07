@@ -338,3 +338,57 @@ describe('Round-trip', () => {
     expect(regenerated.split(' ')[1]).toBe(originalFen.split(' ')[1]); // Turno
   });
 });
+
+describe('Importar partida con movimientos', () => {
+  test('importFromJSON reproduce movimientos correctamente', () => {
+    // Este test requiere QuantumChessEngine
+    const { QuantumChessEngine, importGameFromJSON } = require('../src/index');
+    
+    // Crear una partida y hacer algunos movimientos
+    const engine1 = new QuantumChessEngine();
+    engine1.newGame();
+    
+    // Hacer movimientos: 1.e4 e5 2.Nf3
+    const moves1 = engine1.getLegalMoves();
+    const e4 = moves1.find((m: any) => m.notation.includes('e2-e4'));
+    if (e4) engine1.makeMove(e4);
+    
+    const moves2 = engine1.getLegalMoves();
+    const e5 = moves2.find((m: any) => m.notation.includes('e7-e5'));
+    if (e5) engine1.makeMove(e5);
+    
+    const moves3 = engine1.getLegalMoves();
+    const Nf3 = moves3.find((m: any) => m.notation.includes('Ng1-f3'));
+    if (Nf3) engine1.makeMove(Nf3);
+    
+    // Exportar a JSON
+    const json = engine1.exportToJSON();
+    
+    // Importar la partida
+    const engine2 = importGameFromJSON(json);
+    
+    // Verificar que el turno sea correcto (debe ser negras)
+    const state2 = engine2.getGameState();
+    expect(state2.currentTurn).toBe(Color.BLACK);
+    
+    // Verificar que el historial de movimientos se restauró
+    expect(state2.moveHistory.length).toBe(3);
+    
+    // Verificar que la posición final es la misma
+    expect(engine2.exportToFEN()).toBe(engine1.exportToFEN());
+  });
+
+  test('importFromJSON maneja partida vacía', () => {
+    const { QuantumChessEngine, importGameFromJSON } = require('../src/index');
+    
+    const engine1 = new QuantumChessEngine();
+    engine1.newGame();
+    
+    const json = engine1.exportToJSON();
+    const engine2 = importGameFromJSON(json);
+    
+    const state = engine2.getGameState();
+    expect(state.currentTurn).toBe(Color.WHITE);
+    expect(state.moveHistory.length).toBe(0);
+  });
+});

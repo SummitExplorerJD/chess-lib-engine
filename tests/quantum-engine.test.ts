@@ -253,3 +253,68 @@ describe('QuantumChessEngine - Historial', () => {
     expect(engine.getGameState().collapseHistory.length).toBe(0);
   });
 });
+
+describe('QuantumChessEngine - Clone', () => {
+  test('clone crea copia independiente', () => {
+    const engine = new QuantumChessEngine();
+    engine.newGame();
+    
+    // Hacer un movimiento
+    const moves = engine.getLegalMoves();
+    engine.makeMove(moves[0]);
+    
+    // Clonar
+    const cloned = engine.clone();
+    
+    // Verificar que son iguales
+    expect(cloned.getGameState().currentTurn).toBe(engine.getGameState().currentTurn);
+    expect(cloned.getGameState().moveHistory.length).toBe(engine.getGameState().moveHistory.length);
+    expect(cloned.exportToFEN()).toBe(engine.exportToFEN());
+  });
+
+  test('modificar clone no afecta original', () => {
+    const engine = new QuantumChessEngine();
+    engine.newGame();
+    
+    const cloned = engine.clone();
+    
+    // Hacer un movimiento en el clone
+    const moves = cloned.getLegalMoves();
+    cloned.makeMove(moves[0]);
+    
+    // Original no debe estar afectado
+    expect(engine.getGameState().moveHistory.length).toBe(0);
+    expect(cloned.getGameState().moveHistory.length).toBe(1);
+    expect(engine.getGameState().currentTurn).toBe(Color.WHITE);
+    expect(cloned.getGameState().currentTurn).toBe(Color.BLACK);
+  });
+
+  test('clone preserva estado cuántico', () => {
+    const engine = new QuantumChessEngine({
+      quantumDifficulty: QuantumDifficulty.ADVANCED
+    });
+    engine.newGame();
+    
+    // Hacer un movimiento SPLIT
+    const moves = engine.getLegalMoves(true);
+    const splitMove = moves.find(m => m.type === QuantumMoveType.SPLIT);
+    
+    if (splitMove) {
+      engine.makeMove(splitMove);
+      
+      // Clonar después del split
+      const cloned = engine.clone();
+      
+      // Verificar que el estado cuántico se preserva
+      const originalBoard = engine.getBoard();
+      const clonedBoard = cloned.getBoard();
+      
+      // Contar piezas en superposición
+      const originalSuperposed = originalBoard.getAllActivePieces().filter(p => p.isSuperposed).length;
+      const clonedSuperposed = clonedBoard.getAllActivePieces().filter(p => p.isSuperposed).length;
+      
+      expect(clonedSuperposed).toBe(originalSuperposed);
+      expect(cloned.exportToFEN()).toBe(engine.exportToFEN());
+    }
+  });
+});

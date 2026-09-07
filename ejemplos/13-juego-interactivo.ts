@@ -771,9 +771,11 @@ class PartidaInteractiva {
     while (true) {
       this.mostrarTablero();
       
-      // Verificar fin de partida
+      // Verificar fin de partida (solo checkmate, stalemate o draw - no check)
       const gameState = this.game.getGameState();
-      const isGameOver = gameState.status !== 'ongoing';
+      const isGameOver = gameState.status === 'checkmate' || 
+                         gameState.status === 'stalemate' || 
+                         gameState.status === 'draw';
       if (isGameOver) {
         this.mostrarFinPartida(gameState);
         break;

@@ -722,8 +722,9 @@ export const ChessBoard = component$(() => {
         gameState.currentTurn = state.currentTurn;
         gameState.gameStatus = state.status as string;
         gameState.phase = 'playing';
-        gameState.message = '✅ Partida JSON importada';
-        gameState.moveHistory = [];
+        // Restaurar historial de movimientos desde el estado del engine
+        gameState.moveHistory = state.moveHistory.map(m => m.notation);
+        gameState.message = `✅ Partida JSON importada (${state.moveHistory.length} movimientos)`;
         updateCounter.value++;
       } else if (isFEN) {
         // Importar FEN
